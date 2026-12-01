@@ -70,6 +70,7 @@ class MovViewModel(app: Application) : AndroidViewModel(app) {
 
     private var job: Job? = null
     private var recJob: Job? = null
+    private var recorder: Recorder? = null
 
     init { if (hasToken) refreshInfo() }
 
@@ -167,15 +168,16 @@ class MovViewModel(app: Application) : AndroidViewModel(app) {
         recJob = viewModelScope.launch {
             recording = true; clone = true
             try {
-                val pcm = withContext(Dispatchers.IO) { Recorder().record(30) { recLevel = it } }
+                val r = Recorder().also { recorder = it }
+                val pcm = withContext(Dispatchers.IO) { r.record(30) { recLevel = it } }
                 if (pcm.size > Recorder.RATE) {
                     ref = RefAudio("تسجيل-الميكروفون.wav", toWav16(pcm, Recorder.RATE), pcm.size.toDouble() / Recorder.RATE)
                 } else message = "التسجيل قصير أوي. جرّب تاني"
-            } catch (e: Exception) { error = "مقدرتش أسجّل: ${e.message}" }
-            recording = false; recLevel = 0f
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { error = "مقدرتش أسجّل: ${e.message}" }
+            recording = false; recLevel = 0f; recorder = null
         }
     }
-    fun stopRecording() { recJob?.cancel() }
+    fun stopRecording() { recorder?.stop() }
 
     // ---- generation ----------------------------------------------------------------------
     fun cancel() { job?.cancel(); status = "" }

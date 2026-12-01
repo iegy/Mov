@@ -69,6 +69,8 @@ class StreamPlayer(private val sampleRate: Int) {
 /** Records 16 kHz mono 16-bit from the mic until the coroutine is cancelled or [maxSeconds] passes. */
 class Recorder {
     companion object { const val RATE = 16000 }
+    @Volatile private var stopped = false
+    fun stop() { stopped = true }
 
     @Suppress("MissingPermission")
     suspend fun record(maxSeconds: Int = 30, onLevel: (Float) -> Unit): ShortArray {
@@ -79,7 +81,7 @@ class Recorder {
         val chunk = ShortArray(RATE / 10)
         try {
             rec.startRecording()
-            while (coroutineContext.isActive && total < RATE * maxSeconds) {
+            while (!stopped && coroutineContext.isActive && total < RATE * maxSeconds) {
                 val n = rec.read(chunk, 0, chunk.size)
                 if (n > 0) {
                     out += chunk.copyOf(n); total += n
