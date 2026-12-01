@@ -89,6 +89,13 @@ class SpaceClient(baseUrl: String, private val token: String) {
         }
     }
 
+    /** Raw GET of a path on the Space (e.g. the preset-voice sample "voices/spk_01_male"). */
+    suspend fun fetch(relative: String): ByteArray = withContext(Dispatchers.IO) {
+        val (code, body) = http("GET", "/" + relative.trimStart('/'))
+        check(code, body)
+        body
+    }
+
     suspend fun download(path: String): ByteArray = withContext(Dispatchers.IO) { downloadBlocking(path) }
 
     private fun downloadBlocking(path: String): ByteArray {
@@ -206,7 +213,7 @@ class SpaceClient(baseUrl: String, private val token: String) {
             "zerogpu" in low || "quota" in low || "gpu" in low && "limit" in low ->
                 SpaceException(SpaceException.Kind.Quota, "$QUOTA_MSG\n$msg")
             "unauthorized" in low || "token" in low && "invalid" in low -> SpaceException(SpaceException.Kind.Auth, AUTH_MSG)
-            else -> SpaceException(SpaceException.Kind.Bad, if (msg == "null" || msg.isBlank()) "الـSpace رجّع خطأ" else msg)
+            else -> SpaceException(SpaceException.Kind.Bad, if (msg == "null" || msg.isBlank()) NO_DETAIL_MSG else msg)
         }
     }
 
@@ -215,6 +222,7 @@ class SpaceClient(baseUrl: String, private val token: String) {
 
     companion object {
         const val AUTH_MSG = "التوكن غلط أو مالوش صلاحية على الـSpace. راجع التوكن في الإعدادات"
+        const val NO_DETAIL_MSG = "الـSpace رجّع خطأ من غير تفاصيل. غالباً حصة ZeroGPU خلصت، أو فيه مشكلة في النص أو الصوت المرجعي"
         const val QUOTA_MSG = "حصة ZeroGPU خلصت. استنى شوية أو لحد بكرة"
     }
 }

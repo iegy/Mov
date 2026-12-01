@@ -133,6 +133,12 @@ class SpaceClientTest {
         assertTrue(e.message!!.contains("ZeroGPU"))
     }
 
+    @Test fun nullErrorGivesHelpfulMessage() = runBlocking {
+        sse["/gradio_api/call/synthesize/e1"] = "event: error\ndata: null\n\n"
+        val e = assertFailsWith<SpaceException> { SpaceClient(url, "t").synthesize(req) }
+        assertTrue(e.message!!.contains("ZeroGPU"))
+    }
+
     @Test fun htmlLoginPageMeansAuth() = runBlocking {
         server.removeContext("/")
         server.createContext("/") { ex -> reply(ex, 200, "text/html", "<!DOCTYPE html><html>login</html>".toByteArray()) }
