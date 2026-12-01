@@ -47,20 +47,40 @@ class MainActivity : ComponentActivity() {
         var busy by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
         fun add(s: String) { log += s + "\n" }
+        val modelsDir = File(getExternalFilesDir(null), "models")
+        val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            scope.launch(Dispatchers.IO) {
+                modelsDir.mkdirs()
+                for (u in uris) {
+                    val name = contentResolver.query(u, null, null, null, null)?.use { c ->
+                        if (c.moveToFirst()) c.getString(c.getColumnIndexOrThrow(android.provider.OpenableColumns.DISPLAY_NAME)) else null
+                    } ?: continue
+                    contentResolver.openInputStream(u)?.use { i -> File(modelsDir, name).outputStream().use { o -> i.copyTo(o) } }
+                    add("imported $name")
+                }
+            }
+        }
+        fun localVariants(): List<String> = modelsDir.list().orEmpty().filter { it.startsWith("coreA_") && it.endsWith(".onnx") }
+            .map { it.removePrefix("coreA_").removeSuffix(".onnx") }
+            .filter { v -> listOf("coreA_$v.onnx", "coreA_$v.onnx.data", "coreB_$v.onnx", "coreB_$v.onnx.data").all { File(modelsDir, it).isFile } }.sorted()
         Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Mov — قياس السرعة", style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(url, { url = it }, label = { Text("manifest URL") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Button(enabled = !busy, onClick = { picker.launch(arrayOf("*/*")) }) { Text("استيراد ملفات الموديل من الجهاز") }
             Button(enabled = !busy, onClick = {
                 busy = true; log = ""
                 scope.launch {
                     withContext(Dispatchers.Default) {
                         try {
-                            val dir = File(getExternalFilesDir(null), "models")
-                            val store = ModelStore(dir, url)
-                            var lastPct = -1
-                            val r = store.ensureModels { d, t -> val p = if (t > 0) (d * 100 / t).toInt() else 0; if (p != lastPct && p % 5 == 0) { lastPct = p; add("download $p%") } }
-                            if (r.isFailure) { add("download failed: ${r.exceptionOrNull()}"); return@withContext }
-                            val variants = dir.list().orEmpty().filter { it.startsWith("coreA_") && it.endsWith(".onnx") }.map { it.removePrefix("coreA_").removeSuffix(".onnx") }.sorted()
+                            val dir = modelsDir
+                            if (localVariants().isEmpty()) {
+                                val store = ModelStore(dir, url)
+                                var lastPct = -1
+                                val r = store.ensureModels { d, t -> val p = if (t > 0) (d * 100 / t).toInt() else 0; if (p != lastPct && p % 5 == 0) { lastPct = p; add("download $p%") } }
+                                if (r.isFailure) { add("download failed: ${r.exceptionOrNull()}"); return@withContext }
+                            }
+                            val variants = localVariants()
+                            add("variants: $variants")
                             val configs = variants.flatMap { v -> listOf(4, 6, 8).flatMap { t -> listOf(422, 300).map { BenchConfig(v, t, it) } } }
                             val results = BenchRunner(dir) { add(it) }.run(configs)
                             val json = results.toJson("${Build.MANUFACTURER} ${Build.MODEL} (${Build.SOC_MODEL}, Android ${Build.VERSION.RELEASE})")
