@@ -30,7 +30,8 @@ import net.iegy.mov.MovViewModel
 import net.iegy.mov.core.model.Params
 import net.iegy.mov.core.model.Quality
 import net.iegy.mov.core.text.MARKS
-import net.iegy.mov.core.text.MAX_CHARS
+import net.iegy.mov.core.text.MAX_TOTAL_CHARS
+import net.iegy.mov.core.text.PART_CHARS
 
 @Composable
 fun HomeScreen(vm: MovViewModel, onSettings: () -> Unit) {
@@ -118,7 +119,7 @@ private fun EditorCard(vm: MovViewModel) {
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val n = vm.text.text.length
-            Text("$n / $MAX_CHARS", style = MaterialTheme.typography.labelLarge, color = if (n > MAX_CHARS * 0.95) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            Text(if (n > PART_CHARS) "$n / $MAX_TOTAL_CHARS · هيتقسم ${(n + PART_CHARS - 1) / PART_CHARS} أجزاء" else "$n / $MAX_TOTAL_CHARS", style = MaterialTheme.typography.labelLarge, color = if (n > MAX_TOTAL_CHARS * 0.95) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
             TextButton(onClick = vm::clearText, enabled = n > 0) { Text("مسح") }
             TextButton(onClick = vm::random, enabled = vm.info != null) { Text("جملة عشوائية") }
             FilledTonalButton(onClick = vm::normalize, enabled = vm.text.text.isNotBlank() && !vm.normalizing) { Text(if (vm.normalizing) "…" else "النص المقروء") }

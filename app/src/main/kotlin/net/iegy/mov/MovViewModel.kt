@@ -29,7 +29,9 @@ import net.iegy.mov.core.gradio.SpaceException
 import net.iegy.mov.core.gradio.SpaceInfo
 import net.iegy.mov.core.gradio.SynthRequest
 import net.iegy.mov.core.model.Params
-import net.iegy.mov.core.text.MAX_CHARS
+import net.iegy.mov.core.text.MAX_TOTAL_CHARS
+import net.iegy.mov.core.text.PART_CHARS
+import net.iegy.mov.core.text.splitText
 import net.iegy.mov.core.text.insertMark
 import net.iegy.mov.core.text.pickRandom
 import net.iegy.mov.data.Prefs
@@ -103,7 +105,7 @@ class MovViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- editor --------------------------------------------------------------------------
     fun onText(v: TextFieldValue) {
-        val t = if (v.text.length > MAX_CHARS) v.copy(text = v.text.take(MAX_CHARS)) else v
+        val t = if (v.text.length > MAX_TOTAL_CHARS) v.copy(text = v.text.take(MAX_TOTAL_CHARS)) else v
         text = t; prefs.text = t.text; normalized = null
     }
     fun mark(c: Char) { val s = text.selection; val e = insertMark(text.text, s.start, s.end, c); text = TextFieldValue(e.text, TextRange(e.cursor)); prefs.text = e.text; normalized = null }
@@ -187,6 +189,7 @@ class MovViewModel(app: Application) : AndroidViewModel(app) {
         val t = text.text.trim()
         if (t.isEmpty()) { error = "اكتب النص الأول"; return }
         if (clone && ref == null) { error = "ارفع أو سجّل صوت مرجعي الأول"; return }
+        val parts = splitText(t, PART_CHARS)
         job = viewModelScope.launch {
             busy = true; error = null; result = null; player.stop()
             var sp: StreamPlayer? = null
@@ -195,27 +198,36 @@ class MovViewModel(app: Application) : AndroidViewModel(app) {
                 status = "بيبعت الطلب… أول مرة ممكن ياخد وقت لحد ما الـGPU يصحى"
                 var refFile: net.iegy.mov.core.gradio.FileRef? = null
                 if (clone) { status = "بيرفع الصوت المرجعي…"; val r = ref!!; refFile = c.upload(r.name, r.bytes) }
-                val req = SynthRequest(t, language, clone, speaker, refFile, refText.trim(), params.numStep, params.guidance, params.speed, params.normalize)
-                status = "بيولّد الصوت…"
-                if (!stream) {
-                    val r = c.synthesize(req)
-                    finish(r.wav, r.metrics, false, true)
-                } else {
-                    val all = ArrayList<ShortArray>(); var rate = 24000; var last: Metrics? = null
-                    c.stream(req).collect { ch ->
-                        val pcm = parseWav(ch.wav); rate = pcm.sampleRate; last = ch.metrics
-                        if (sp == null) sp = StreamPlayer(rate)
-                        all += pcm.samples
-                        status = "جزء ${ch.index} اتولّد · أول صوت بعد ${"%.1f".format(ch.metrics.ttfa ?: 0.0)} ث"
-                        withContext(Dispatchers.IO) { sp!!.write(pcm.samples) }
+                val all = ArrayList<ShortArray>(); var rate = 24000
+                val metrics = ArrayList<Metrics>()
+                var chunkCount = 0
+                for ((pi, part) in parts.withIndex()) {
+                    val tag = if (parts.size > 1) "جزء ${pi + 1} من ${parts.size} · " else ""
+                    status = tag + "بيولّد الصوت…"
+                    val req = SynthRequest(part, language, clone, speaker, refFile, refText.trim(), params.numStep, params.guidance, params.speed, params.normalize)
+                    if (pi > 0 && all.isNotEmpty()) all += ShortArray(rate / 4)   // quarter-second pause between parts
+                    if (!stream) {
+                        val r = c.synthesize(req)
+                        val pcm = parseWav(r.wav); rate = pcm.sampleRate; all += pcm.samples; metrics += r.metrics
+                    } else {
+                        var last: Metrics? = null
+                        c.stream(req).collect { ch ->
+                            val pcm = parseWav(ch.wav); rate = pcm.sampleRate; last = ch.metrics; chunkCount++
+                            if (sp == null) sp = StreamPlayer(rate)
+                            all += pcm.samples
+                            status = tag + "جزء صوت $chunkCount اتولّد"
+                            withContext(Dispatchers.IO) { sp!!.write(pcm.samples) }
+                        }
+                        metrics += last ?: error("مفيش صوت رجع")
                     }
-                    val n = all.sumOf { it.size }; val joined = ShortArray(n); var p = 0
-                    for (a in all) { System.arraycopy(a, 0, joined, p, a.size); p += a.size }
-                    val m = last ?: error("مفيش صوت رجع")
-                    status = "بيخلّص التشغيل…"
-                    sp?.finish(); sp = null
-                    finish(toWav16(joined, rate), m, true, false)
                 }
+                val n = all.sumOf { it.size }; val joined = ShortArray(n); var p = 0
+                for (a in all) { System.arraycopy(a, 0, joined, p, a.size); p += a.size }
+                val total = metrics.sumOf { it.total }; val audio = joined.size.toDouble() / rate
+                val m = Metrics(total, metrics.mapNotNull { it.generation }.takeIf { it.isNotEmpty() }?.sum(), audio,
+                    if (audio > 0) total / audio else null, metrics.first().ttfa, if (stream) chunkCount else parts.size)
+                if (stream) { status = "بيخلّص التشغيل…"; sp?.finish(); sp = null }
+                finish(toWav16(joined, rate), m, stream, !stream)
             } catch (e: CancellationException) { sp?.release(); throw e }
             catch (e: SpaceException) { error = e.message } catch (e: Exception) { error = "حصل خطأ: ${e.message}" }
             sp?.release()
