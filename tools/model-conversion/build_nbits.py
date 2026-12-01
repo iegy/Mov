@@ -8,6 +8,7 @@ for nm in ("coreA", "coreB"):
     m = onnx.load(f"{D}/{nm}_fp32.onnx")
     excl = ["/audio_heads/MatMul"] if nm == "coreB" else []
     kw = dict(block_size=block, is_symmetric=True)
+    if len(sys.argv) > 5: kw["accuracy_level"] = int(sys.argv[5])
     if "bits" in inspect.signature(q.DefaultWeightOnlyQuantConfig.__init__).parameters: kw["bits"] = bits
     cfg = q.DefaultWeightOnlyQuantConfig(**kw)
     quant = q.MatMulNBitsQuantizer(m, algo_config=cfg, nodes_to_exclude=excl)
